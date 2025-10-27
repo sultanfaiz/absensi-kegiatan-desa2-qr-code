@@ -1,179 +1,180 @@
-# Backend Structure Document
+# Absensi-Kegiatan-Desa2-QR-Code Backend Structure Document
 
-This document outlines the backend architecture, hosting, and infrastructure for the **codeguide-starter** project. It uses plain language so anyone can understand how the backend is set up and how it supports the application.
+This document outlines the backend setup for the **Absensi-Kegiatan-Desa2-QR-Code** project. It describes how the system is built, how data is managed, and which services and tools are used to ensure reliability, security, and performance.
 
 ## 1. Backend Architecture
 
-- **Framework and Design Pattern**
-  - We use **Next.js API Routes** to handle all server-side logic. These routes live alongside the frontend code in the same repository, making development and deployment simpler.
-  - The backend follows a **layered pattern**:
-    1. **API Layer**: Receives requests (login, registration, data fetch).  
-    2. **Service Layer**: Contains the core business logic (user validation, password hashing).  
-    3. **Data Access Layer**: Talks to the database via a simple ORM (e.g., Prisma or TypeORM).
+- **Next.js App Router**: We use Next.js both for the frontend and backend. Server-Side Rendering (SSR), Static Site Generation (SSG), and built-in API routes live in the same codebase.
+- **TypeScript**: Strong typing everywhere helps us catch errors early and makes the code easier to understand and maintain.
+- **Design Patterns & Structure**:
+  - Layered approach (routing → business logic → data access).
+  - Clear folder separation: `/app` for pages and API routes, `/db` for schema & connection, `/lib` for utilities, `/components` for UI pieces.
+- **Drizzle ORM**: Provides type-safe database queries and schema definitions for PostgreSQL.
+- **Better Auth**: Handles sign-up, sign-in, session management, and token validations out of the box.
+- **Docker**: Ensures consistent environments in development, testing, and production.
 
-- **Scalability**
-  - Stateless API routes can scale horizontally—new instances can spin up on demand.  
-  - We can add caching or a message queue (e.g., Redis or RabbitMQ) without changing the core code.
-
-- **Maintainability**
-  - Code for each feature is grouped by route (authentication, dashboard).  
-  - A service layer separates complex logic from request handling.
-
-- **Performance**
-  - Lightweight Node.js handlers keep response times low.  
-  - Future use of database connection pooling and Redis for caching repeated queries.
+**Scalability & Performance**:
+- API routes are serverless-friendly, so they automatically scale.
+- Next.js caching and ISR (Incremental Static Regeneration) reduce load on the database.
+- Modular code structure allows independent scaling of features in the future.
 
 ## 2. Database Management
 
-- **Database Choice**
-  - We recommend **PostgreSQL** for structured data and reliable transactions.  
-  - In-memory caching can be added later with **Redis** for session tokens or frequently read data.
+- **Type**: Relational (SQL).
+- **System**: PostgreSQL.
+- **ORM**: Drizzle ORM for schema definitions and queries.
 
-- **Data Storage and Access**
-  - Use an ORM like **Prisma** or **TypeORM** to map JavaScript/TypeScript objects to database tables.
-  - Connection pooling ensures efficient use of database connections under load.
-  - Migrations track schema changes over time, keeping development, staging, and production in sync.
-
-- **Data Practices**
-  - Passwords are never stored in plain text—they are salted and hashed with **bcrypt** before saving.
-  - All outgoing data is typed and validated to prevent malformed records.
+**Data Flow & Practices**:
+- Connection pooling is managed by the Drizzle client.
+- Environment variables (`.env`) store database URL, credentials, and secrets.
+- Migrations and schema changes are tracked in code, reducing manual steps.
+- Future plans include regular backups and read-replica configurations for high availability.
 
 ## 3. Database Schema
 
-### Human-Readable Format
+The database currently supports user authentication. Below is a human-readable description, followed by SQL for the existing tables, and an extension for attendance tracking.
 
-- **Users**
-  - **id**: Unique identifier  
-  - **email**: User’s email address (unique)  
-  - **password_hash**: Securely hashed password  
-  - **created_at**: Account creation timestamp
+### 3.1 Human-Readable Schema
 
-- **Sessions**
-  - **id**: Unique session record  
-  - **user_id**: Links to a user  
-  - **token**: Random string for authentication  
-  - **expires_at**: When the token stops working  
-  - **created_at**: When the session was created
+- **users**: Stores user profiles and credentials.
+- **accounts**: Links external providers (if any) to our user records.
+- **sessions**: Tracks active login sessions and expiration.
+- **activities** (future): Defines events or gatherings in the village.
+- **attendance** (future): Records which user attended which activity and when.
 
-- **DashboardItems** *(optional for dynamic data)*
-  - **id**: Unique record  
-  - **title**: Item title  
-  - **content**: Item details  
-  - **created_at**: When the item was added
+### 3.2 SQL Schema (PostgreSQL)
 
-### SQL Schema (PostgreSQL)
 ```sql
--- Users table
+-- 1. Users table
 CREATE TABLE users (
   id SERIAL PRIMARY KEY,
   email VARCHAR(255) UNIQUE NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+  name VARCHAR(255) NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Sessions table
+-- 2. Accounts table (for third-party auth)
+CREATE TABLE accounts (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  provider VARCHAR(50) NOT NULL,
+  provider_account_id VARCHAR(255) NOT NULL,
+  access_token TEXT,
+  refresh_token TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- 3. Sessions table
 CREATE TABLE sessions (
   id SERIAL PRIMARY KEY,
-  user_id INT REFERENCES users(id) ON DELETE CASCADE,
-  token VARCHAR(255) UNIQUE NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+  session_token VARCHAR(255) UNIQUE NOT NULL,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  expires TIMESTAMP WITH TIME ZONE NOT NULL
 );
 
--- Dashboard items table
-CREATE TABLE dashboard_items (
+-- Future tables for QR attendance:
+
+-- 4. Activities table
+CREATE TABLE activities (
   id SERIAL PRIMARY KEY,
-  title TEXT NOT NULL,
-  content TEXT,
-  created_at TIMESTAMPTZ DEFAULT now()
+  name VARCHAR(255) NOT NULL,
+  description TEXT,
+  start_time TIMESTAMP WITH TIME ZONE NOT NULL,
+  end_time TIMESTAMP WITH TIME ZONE,
+  qr_code TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-```  
+
+-- 5. Attendance table
+CREATE TABLE attendance (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activities(id) ON DELETE CASCADE,
+  checked_in_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+```
 
 ## 4. API Design and Endpoints
 
-- **Approach**: We follow a **RESTful** style, grouping related endpoints under `/api` directories.
+We follow a RESTful approach using Next.js API routes. Key endpoints:
 
-- **Key Endpoints**
-  - `POST /api/auth/register`  
-    • Accepts `{ email, password }`  
-    • Creates a new user and issues a session token  
-  - `POST /api/auth/login`  
-    • Accepts `{ email, password }`  
-    • Verifies credentials and returns a session token  
-  - `POST /api/auth/logout`  
-    • Invalidates the session token on the server  
-  - `GET /api/dashboard/data`  
-    • Requires a valid session  
-    • Returns user-specific data or dashboard items  
+- **Authentication** (`/api/auth/[...all]`)
+  - POST `/api/auth/sign-up`
+  - POST `/api/auth/sign-in`
+  - POST `/api/auth/sign-out`
+  - GET `/api/auth/session`
 
-- **Communication**
-  - Frontend sends JSON requests; backend replies with JSON and appropriate HTTP status codes.  
-  - Protected routes check for a valid session token (in cookies or Authorization header).
+- **Activities**
+  - GET `/api/activities` → List all activities
+  - GET `/api/activities/:id` → Get details for one activity
+  - POST `/api/activities` → Create a new activity (protected)
+  - PUT `/api/activities/:id` → Update activity (protected)
+  - DELETE `/api/activities/:id` → Remove activity (protected)
+
+- **Attendance**
+  - GET `/api/attendance?activityId=` → List attendees for an event
+  - POST `/api/attendance` → Record a check-in (requires valid QR)
+
+Each endpoint:
+- Validates input.
+- Uses Better Auth middleware to protect private routes.
+- Calls Drizzle ORM for database operations.
+- Returns clear HTTP status codes and JSON payloads.
 
 ## 5. Hosting Solutions
 
-- **Cloud Provider**:  
-  - **Vercel** (recommended) offers seamless Next.js deployments, auto-scaling, and built-in CDN.  
-  - Alternatively, **Netlify** or any Node.js-capable host will work.
+- **Primary Host**: Vercel (seamless Next.js integration).
+- **Containerization**: Docker/Docker Compose can run the app locally or on any Docker-compatible host.
 
-- **Benefits**
-  - **Reliability**: Global servers and failover across regions.  
-  - **Scalability**: Auto-scale serverless functions based on traffic.  
-  - **Cost-Effectiveness**: Pay-per-use model means low cost for small projects.
+**Benefits**:
+- Vercel autoscaling and global edge network.
+- Zero-configuration deployments from Git.
+- Docker ensures dev/prod parity and easy migration to other clouds if needed.
 
 ## 6. Infrastructure Components
 
-- **Load Balancer**
-  - Provided by the hosting platform—distributes API requests across function instances.
+- **Load Balancer**: Handled by Vercel’s edge network.
+- **CDN**: Vercel CDN speeds up asset delivery (JS, CSS, images).
+- **Caching**: Next.js ISR and browser caching headers.
+- **Container Runtime**: Docker images define the runtime environment.
+- **Environment Management**: Separate `.env` files for development, staging, and production.
 
-- **CDN (Content Delivery Network)**
-  - Vercel’s global edge network caches static assets (CSS, JS, images) for faster page loads.
-
-- **Caching**
-  - **Redis** (optional) for session storage or caching dashboard queries to reduce database load.
-
-- **Object Storage**
-  - For file uploads or backups, integrate with AWS S3 or similar services.
-
-- **Message Queue**
-  - In future, use **RabbitMQ** or **Kafka** for background tasks (e.g., email notifications).
+These pieces work together to provide fast responses, high availability, and smooth user experiences worldwide.
 
 ## 7. Security Measures
 
-- **Authentication & Authorization**
-  - Passwords hashed with **bcrypt** and salted.  
-  - Session tokens stored in secure, HttpOnly cookies or Authorization headers.  
-  - Protected endpoints verify tokens before proceeding.
-
-- **Data Encryption**
-  - **HTTPS/TLS** encrypts data in transit.  
-  - Database connections use SSL to encrypt data between the app and the database.
-
-- **Input Validation**
-  - Every incoming request is validated (e.g., valid email format, password length) to prevent SQL injection or other attacks.
-
-- **Web Security Best Practices**
-  - Enable **CORS** policies to limit allowed origins.  
-  - Use **CSRF tokens** or same-site cookies to prevent cross-site requests.  
-  - Set secure headers with **Helmet** or a similar middleware.
+- **Authentication & Authorization**:
+  - Better Auth for secure sign-in, token management, and session storage.
+  - Protected API routes ensure only logged-in users perform certain actions.
+- **Data Encryption**:
+  - HTTPS enforced on all endpoints.
+  - Database credentials and secrets stored in environment variables, never committed to Git.
+- **Input Validation**:
+  - Server-side checks on incoming data to prevent SQL injection or invalid records.
+- **Future Enhancements**:
+  - Role-Based Access Control (RBAC) to restrict features by user roles.
+  - Rate limiting on critical endpoints to prevent abuse.
 
 ## 8. Monitoring and Maintenance
 
-- **Performance Monitoring**
-  - Integrate **Sentry** or **LogRocket** for real-time crash reporting and performance tracing.  
-  - Use Vercel’s built-in analytics to track request latencies and error rates.
-
-- **Logging**
-  - Structured logs (JSON) for all API requests and errors, shipped to a log management service like **Datadog** or **Logflare**.
-
-- **Health Checks**
-  - Define a `/health` endpoint that returns a 200 status if the service is up and the database is reachable.
-
-- **Maintenance Strategies**
-  - Automated migrations run on deploy to keep the database schema up to date.  
-  - Scheduled dependency audits and security scans (e.g., `npm audit`).
-  - Regular backups of the database (daily or weekly depending on usage).
+- **Logging & Metrics**:
+  - Vercel provides request logs and error tracking out of the box.
+  - Console logs and Drizzle errors surface in real time.
+- **Health Checks**:
+  - Endpoint pings (e.g., a `/healthz` route) can be used by uptime services.
+- **Maintenance Strategies**:
+  - Scheduled dependency updates (with automated tests).
+  - Periodic database backups and restoration drills.
+  - Security audits and vulnerability scans on container images.
 
 ## 9. Conclusion and Overall Backend Summary
 
-The backend for **codeguide-starter** is built on Next.js API Routes and Node.js, paired with PostgreSQL for data and optional Redis for caching. It follows a clear layered architecture that keeps code easy to maintain and extend. With RESTful endpoints for authentication and data, secure practices like password hashing and HTTPS, and hosting on Vercel for scalability and global performance, this setup meets the project’s goals for a fast, secure, and developer-friendly foundation. Future enhancements—such as background job queues, advanced monitoring, or richer data models—can be added without disrupting the core structure.
+The Absensi-Kegiatan-Desa2-QR-Code backend is built on familiar, modern technologies that prioritize developer productivity, security, and end-user performance. By leveraging Next.js for both UI and API, PostgreSQL with Drizzle ORM for reliable data storage, and Better Auth for seamless authentication, the system is primed for:
+
+- Quick iteration on QR code attendance features.
+- Easy scaling through serverless functions and Docker containers.
+- Confident maintenance aided by TypeScript’s type safety and clear project structure.
+
+As development continues, implementing the QR code generation/scanning flows, extending the schema for activities and attendance, and adding more robust monitoring and role-based controls will complete the vision of an efficient, secure village event attendance platform.
